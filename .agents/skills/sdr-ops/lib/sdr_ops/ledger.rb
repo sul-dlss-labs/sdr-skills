@@ -35,14 +35,55 @@ module SdrOps
       end
     end
 
+    # This run's real, successful `action` rows for the druid in this environment: what a re-runnable script checks
+    # before repeating an action whose effect SDR doesn't show afterwards (e.g. a workflow reset that failed again).
+    # `version:` keeps rows for that object version (the one the action left or acted on); other keywords must
+    # equal the row's args (e.g. workflow:, step:, status:). Dry-run rows never count.
+    def actions(druid, action, version: nil, **args)
+      druid = Druid.normalize(druid)
+      expected = JSON.parse(JSON.generate(args))
+      rows.select do |row|
+        row['druid'] == druid && row['action'] == action && row['result'] == 'ok' && !row['dry_run'] &&
+          row['env'] == @base[:env] && (version.nil? || row_version(row) == version.to_i) &&
+          expected.all? { |key, value| row.dig('args', key) == value }
+      end
+    end
+
+    def done?(druid, action, **) = actions(druid, action, **).any?
+
+    # Rows are read once and then only what has been appended since, so repeated lookups in a batch stay cheap.
     def rows
       return [] unless File.exist?(path)
 
-      File.readlines(path).filter_map do |line|
-        JSON.parse(line)
-      rescue JSON::ParserError
-        nil
+      restart if @read_to.nil? || File.size(path) < @read_to
+      File.open(path) do |file|
+        file.seek(@read_to)
+        while (line = file.gets)
+          break unless line.end_with?("\n") # a row still being written
+
+          @read_to += line.bytesize
+          row = parse(line)
+          @cache << row if row
+        end
       end
+      @cache.dup
+    end
+
+    private
+
+    def restart
+      @cache = []
+      @read_to = 0
+    end
+
+    def parse(line)
+      JSON.parse(line)
+    rescue JSON::ParserError
+      nil
+    end
+
+    def row_version(row)
+      (row.dig('after', 'version') || row.dig('args', 'version') || row.dig('before', 'version'))&.to_i
     end
   end
 end

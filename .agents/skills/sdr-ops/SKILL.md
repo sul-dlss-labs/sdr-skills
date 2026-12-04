@@ -23,6 +23,7 @@ Run it by its path in this skill's directory, e.g. `<skill-dir>/bin/sdr-ops --en
 5. **Ask before downloading files** to the user's machine. `files fetch`, `pull`, `push`, and `exec` are dry runs without `--execute`: show the plan first.
 6. **Don't work around a stop.** If an item comes back `stopped` (it already has an open version) or `skipped` (a precondition failed), report it to the user. Resolving an open version that someone else opened is the user's decision (see [versions.md](references/versions.md)). Never use DSA's `bin/reset-accessioning`.
 7. **Give every run a directory** with `--run`, e.g. `--run ~/sdr-ops-runs/2026-11-gis-1134`, and keep generated scripts and outputs there. The run's ledger is how `sdr-ops` knows which versions it opened.
+8. **Make every generated script safe to re-run.** The same command, run again, reports each item's stage and moves it forward at most one step. Once the item is finished, re-running only reports it. The script works out each item's stage from SDR and the run's ledger, never waits or polls, and doubles as its own progress check: the user re-runs it until every item is `done`. See [writing-scripts.md](references/writing-scripts.md#every-script-can-be-re-run).
 
 ## Before the first command
 
@@ -62,6 +63,6 @@ Every command prints JSON lines on stdout; messages for people go to stderr.
 ## Typical procedure
 
 1. `login`, then `find` or take the user's druid list, then `status --druids items.csv` to see the version state of each object.
-2. Write any task-specific logic as a small script in the run directory ([writing-scripts.md](references/writing-scripts.md)). Don't add new commands to this skill for one-off work.
-3. Dry run, show the user the plan, then pilot with `--execute --limit 2`, then verify.
-4. Run the rest. Later, `check --until accessionWF:complete --druids items.csv` to confirm, and share the run's `ledger.jsonl` with the user (e.g. for the ticket).
+2. Write any task-specific logic as a small re-runnable script in the run directory, starting from `templates/one_off.rb` ([writing-scripts.md](references/writing-scripts.md)). Don't add new commands to this skill for one-off work.
+3. Dry run, show the user the stages and the plan, then pilot with `--execute --limit 2`. Re-run the pilot command until those items are `done`, and verify them.
+4. Run the rest with `--execute`, re-running the same command until every item is `done` (a dry run shows where things stand at any time). Share the run's `ledger.jsonl` with the user (e.g. for the ticket).

@@ -131,6 +131,16 @@ module SdrOps
       row
     end
 
+    # Where an item is, in a re-runnable script (references/writing-scripts.md). Emits { druid, stage, **details }
+    # and counts the stage for the batch summary. Call it once per item per pass.
+    def stage(druid, name, **details)
+      stage_counts[name.to_s] += 1
+      output.emit({ druid: Druid.normalize(druid), stage: name.to_s, **details.compact })
+      nil
+    end
+
+    def stage_counts = (@stage_counts ||= Hash.new(0))
+
     # Per-run scratch directory on the workspace host.
     def scratch_dir
       "/tmp/sdr-ops-#{as}-#{run_id.gsub(/[^A-Za-z0-9._-]/, '_')}"

@@ -14,6 +14,7 @@ Task-specific remediation (e.g. for something like [gis-robot-suite#1134](https:
 - **Laptop-first, using people's existing setups.** Scripting, analysis, and DSA API calls happen on the user's laptop. Servers are reached only over the user's own ssh configuration (`dlss-jump`, Kerberos), and only for four things: minting short-lived tokens, querying the index, moving file bytes, and fetching preserved files. Nothing new is deployed to servers.
 - **No long-lived secrets on laptops.** Tokens are personal, expire within hours, live in the OS keychain, and are never printed or written to files.
 - **Safe by default.** Mutations are dry runs unless explicitly executed. Preconditions are checked against fresh state, and items that fail them are skipped, never forced.
+- **Re-runnable scripts.** Robots finish asynchronously and `sdr-ops` never waits, so a generated script works out each item's stage from SDR (and the run's ledger) on every run, takes at most one step, and reports the stage. Re-running the same command is always safe, and a dry run is the status check.
 - **Audit through SDR's own records.** Every change carries a user name and a description, and personal tokens attribute DSA's own events to the person. DSA's events and version history form the audit trail; a local ledger ties a batch together.
 
 ## Repository layout
@@ -319,7 +320,7 @@ This applies to `files …` and `collection …`:
 
 | Command | Behaviour |
 |---|---|
-| `run SCRIPT.rb [ARGS]` | Runs a generated Ruby script locally, with the library and the skill's bundle loaded. Global flags (`--execute`, `--as`, `--reason`, `--limit`, …) reach the script through `SdrOps.context`. Non-Ruby scripts (e.g. Python analysis) just run locally and read or write files in the run directory. |
+| `run SCRIPT.rb [ARGS]` | Runs a generated Ruby script locally, with the library and the skill's bundle loaded. Global flags (`--execute`, `--as`, `--reason`, `--limit`, …) reach the script through `SdrOps.context`. Scripts are re-runnable: they report each item's stage with `sdr.stage`, which the batch summary tallies (see `references/writing-scripts.md`). Non-Ruby scripts (e.g. Python analysis) just run locally and read or write files in the run directory. |
 | `push LOCAL... [--to REMOTE]` / `pull REMOTE... [--to DIR]` | Move files between the laptop and the host (the run's scratch directory by default, or a druid's workspace). |
 | `exec -- CMD...` | Escape hatch: runs a shell command in the run's scratch directory on the host, e.g. to process large files in place instead of pulling them. It never touches SDR APIs (it has no token), but the agent shows the command to the user first, as for any prod command. |
 

@@ -69,7 +69,8 @@ module SdrOps
       @context.ensure_mutations_allowed!
       note = attribution('skipped all steps', note)
       @context.client.object(state.druid).workflow(workflow).skip_all(note:) if @context.execute?
-      report(state, 'workflow.skip_all', args: { workflow:, note: }, details: version_context(state))
+      report(state, 'workflow.skip_all', args: { workflow:, note: }, before: { version: state.version },
+                                         details: version_context(state))
     end
 
     # Evaluate "WF:complete" or "WF:STEP:complete" for the object's current version, now.
@@ -81,6 +82,22 @@ module SdrOps
       wf = @context.client.object(druid).workflow(workflow).find
       result = step ? check_step(wf, step, version) : check_workflow(wf, version)
       { druid:, check: until_spec, version:, **result }
+    end
+
+    # What the object's current version still waits on, for a re-runnable script's `waiting` stage.
+    # @return [Array<String>] e.g. ["accessionWF:shelve (queued)"]; empty once every workflow is complete
+    # @raise [WorkflowError] if one has an errored step (check first for errors the script can fix)
+    def pending(druid, workflows)
+      Array(workflows).filter_map do |workflow|
+        result = check(druid, "#{workflow}:complete")
+        case result[:state]
+        when 'complete' then nil
+        when 'error'
+          raise WorkflowError, "#{result[:druid]} #{workflow}:#{result[:step]} (version #{result[:version]}): " \
+                               "#{result[:error_message].to_s[0, 300]}"
+        else result[:step] ? "#{workflow}:#{result[:step]} (#{result[:status]})" : "#{workflow} (#{result[:detail]})"
+        end
+      end
     end
 
     def parse_until(spec)

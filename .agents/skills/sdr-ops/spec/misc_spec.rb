@@ -20,6 +20,29 @@ RSpec.describe 'sdr-ops basics' do
       expect(ledger.opened_versions('druid:bc641kr2427')).to eq [3]
       expect(other.opened_versions('druid:bc641kr2427')).to eq []
     end
+
+    it "finds this run's real actions by version and args, and sees rows appended after the first read" do
+      ledger = described_class.new(path: File.join(@tmpdir, 'ledger.jsonl'), run_id: 'r', env: 'stage', as: 'jdoe')
+      reset = { workflow: 'gisDerivativeWF', step: 'create-derivatives', status: 'waiting', expect: 'error' }
+      ledger.record(druid: 'druid:bc641kr2427', action: 'workflow.set', result: 'planned', dry_run: true, args: reset,
+                    before: { step_status: 'error', version: 3 })
+      expect(ledger.done?('bc641kr2427', 'workflow.set', step: 'create-derivatives')).to be false
+
+      ledger.record(druid: 'druid:bc641kr2427', action: 'workflow.set', result: 'ok', dry_run: false, args: reset,
+                    before: { step_status: 'error', version: 3 })
+      ledger.record(druid: 'druid:bc641kr2427', action: 'version.open', result: 'ok', dry_run: false,
+                    before: { version: 3 }, after: { version: 4 })
+      expect(ledger.done?('bc641kr2427', 'workflow.set', step: 'create-derivatives', status: 'waiting', version: 3)).to be true
+      expect(ledger.done?('bc641kr2427', 'workflow.set', step: 'create-derivatives', version: 4)).to be false
+      expect(ledger.done?('bc641kr2427', 'workflow.set', step: 'fetch-files')).to be false
+      expect(ledger.done?('bb330wn5590', 'workflow.set')).to be false
+      # an open is counted for the version it left, not the one before
+      expect(ledger.actions('bc641kr2427', 'version.open', version: 3)).to be_empty
+      expect(ledger.actions('bc641kr2427', 'version.open', version: 4).size).to eq 1
+
+      other = described_class.new(path: ledger.path, run_id: 'r', env: 'prod', as: 'jdoe')
+      expect(other.done?('bc641kr2427', 'workflow.set')).to be false
+    end
   end
 
   describe SdrOps::Inspect do

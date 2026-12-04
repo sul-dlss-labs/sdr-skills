@@ -2,7 +2,8 @@
 
 module SdrOps
   # Runs a block per druid with per-item error capture, --limit, and a stop after
-  # --max-failures consecutive errors. Skipped items (failed preconditions) don't count as failures.
+  # --max-failures consecutive errors. Skipped items (failed preconditions) and workflow errors found on an object
+  # don't count as failures. Stages reported with `sdr.stage` are tallied in the summary.
   class Batch
     DRUID_COLUMNS = %w[druid druid_bare_ssi id].freeze
 
@@ -15,23 +16,23 @@ module SdrOps
 
       rows = self.class.read(input)
       rows = rows.first(@context.limit) if @context.limit
+      @context.stage_counts.clear
       counts = Hash.new(0)
+      unstaged = []
       consecutive = 0
       rows.each do |row|
-        outcome = run_one(row, &block)
+        reported = @context.stage_counts.values.sum
+        outcome, error = run_one(row, &block)
         counts[outcome] += 1
-        consecutive = outcome == 'error' ? consecutive + 1 : 0
+        unstaged << row['druid'] if outcome == 'ok' && @context.stage_counts.values.sum == reported
+        consecutive = next_consecutive(consecutive, outcome, error)
         next unless consecutive >= @context.max_failures
 
         @context.output.warn("Stopping after #{consecutive} consecutive errors (--max-failures #{@context.max_failures})")
         counts['aborted'] = 1
         break
       end
-      summary = { batch: { total: rows.size, **counts.transform_keys(&:to_sym) }, dry_run: @context.dry_run?,
-                  ledger: @context.ledger.path }
-      @context.output.emit(summary)
-      @context.output.info('DRY RUN: nothing was changed. Re-run with --execute to apply.') if @context.dry_run?
-      summary
+      summarize(rows, counts, unstaged)
     end
 
     # Accepts a CSV with a druid column (druid, Druid, druid_bare_ssi, or id), a text file with one druid per
@@ -71,15 +72,38 @@ module SdrOps
       druid = row.fetch('druid')
       @context.forget(druid)
       yield row, @context
-      'ok'
+      ['ok']
     rescue OpenVersionExists => e
-      item_result(druid, 'stopped', e)
+      [item_result(druid, 'stopped', e), e]
     rescue Skip => e
-      item_result(druid, 'skipped', e)
+      [item_result(druid, 'skipped', e), e]
     rescue AuthError, UsageError, RemoteError
       raise
     rescue StandardError => e
-      item_result(druid, 'error', e)
+      [item_result(druid, 'error', e), e]
+    end
+
+    # A workflow error is the object's state, so it neither counts towards --max-failures nor breaks a run of them.
+    def next_consecutive(consecutive, outcome, error)
+      return 0 unless outcome == 'error'
+
+      error.is_a?(WorkflowError) ? consecutive : consecutive + 1
+    end
+
+    def summarize(rows, counts, unstaged)
+      stages = @context.stage_counts.sort_by { |name, count| [-count, name] }.to_h
+      summary = { batch: { total: rows.size, **counts.transform_keys(&:to_sym) }, stages: stages.empty? ? nil : stages,
+                  dry_run: @context.dry_run?, ledger: @context.ledger.path }.compact
+      @context.output.emit(summary)
+      if stages.any?
+        @context.output.info("stages: #{stages.map { |name, count| "#{name} #{count}" }.join(', ')}")
+        if unstaged.any?
+          @context.output.warn("#{unstaged.size} item(s) reported no stage (#{unstaged.first(5).join(', ')}): " \
+                               'each pass should say where every item is')
+        end
+      end
+      @context.output.info('DRY RUN: nothing was changed. Re-run with --execute to apply.') if @context.dry_run?
+      summary
     end
 
     def item_result(druid, result, error)

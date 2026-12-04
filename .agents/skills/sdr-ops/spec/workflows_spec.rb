@@ -97,4 +97,44 @@ RSpec.describe SdrOps::Workflows do
       expect { context.workflows.check(druid, 'gisDerivativeWF') }.to raise_error(SdrOps::UsageError)
     end
   end
+
+  describe '#pending' do
+    let(:steps) do
+      [{ name: 'fetch-files', status: 'completed', version: 2 },
+       { name: 'create-derivatives', status: 'queued', version: 2 }]
+    end
+
+    it 'lists what the current version still waits on, and nothing once complete' do
+      expect(context.workflows.pending(druid, %w[gisDerivativeWF accessionWF]))
+        .to eq ['gisDerivativeWF:create-derivatives (queued)', 'accessionWF (workflow not started for this version)']
+    end
+
+    context 'when every step is done' do
+      let(:steps) { [{ name: 'fetch-files', status: 'completed', version: 2 }, { name: 'x', status: 'skipped', version: 2 }] }
+
+      it 'returns nothing' do
+        expect(context.workflows.pending(druid, 'gisDerivativeWF')).to eq []
+      end
+    end
+
+    context 'when a step has errored' do
+      let(:steps) { [{ name: 'create-derivatives', status: 'error', version: 2, error: 'not a valid UTF-8 string' }] }
+
+      it 'raises a WorkflowError naming the step' do
+        expect { context.workflows.pending(druid, 'gisDerivativeWF') }
+          .to raise_error(SdrOps::WorkflowError, /gisDerivativeWF:create-derivatives \(version 2\): not a valid UTF-8/)
+      end
+    end
+  end
+
+  describe 'the ledger' do
+    it 'lets a re-run tell that this run already reset a step for this version' do
+      context.workflows.reset(druid, 'gisDerivativeWF', 'create-derivatives')
+      context.workflows.skip_all(druid, 'gisDerivativeWF', note: 'x')
+
+      expect(context.ledger.done?(druid, 'workflow.set', workflow: 'gisDerivativeWF', step: 'create-derivatives',
+                                                         status: 'waiting', version: 2)).to be true
+      expect(context.ledger.done?(druid, 'workflow.skip_all', workflow: 'gisDerivativeWF', version: 2)).to be true
+    end
+  end
 end

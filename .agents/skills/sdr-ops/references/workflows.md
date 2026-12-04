@@ -24,7 +24,7 @@ Workflow templates live in DSA (`config/workflows/*.xml`). Workflows are served 
 - `workflow reset WF STEP` is `set … waiting --expect error`, the same as Argo's workflow-grid reset button. It clears the error and re-queues the step. Robots only pick up `queued`/`retrying` steps for the active version.
 - `workflow skip-all WF --note TEXT` skips every step of that workflow for the active version.
 - Attribution: `set`, `reset`, and `skip-all` write a note such as `set create-derivatives to waiting by jdoe via sdr-ops; <reason>; <ticket>`. Workflow creation can't carry a note, so only the ledger records who ran it.
-- `check --until WF:complete` or `--until WF:STEP:complete` reports, for the current version, whether each druid is `complete`, `pending` (with the current step), or `error` (with the message). It evaluates once and never polls. Re-run it later; accessioning can take minutes to hours.
+- `check --until WF:complete` or `--until WF:STEP:complete` reports, for the current version, whether each druid is `complete`, `pending` (with the current step), or `error` (with the message). It evaluates once and never polls. Re-run it later; accessioning can take minutes to hours. In scripts, `sdr.workflows.pending(druid, %w[accessionWF preservationIngestWF])` gives the same answer as a `waiting` stage's details (see [writing-scripts.md](writing-scripts.md#stages)).
 
 ## Common patterns
 

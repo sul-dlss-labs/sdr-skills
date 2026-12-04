@@ -48,6 +48,35 @@ RSpec.describe SdrOps::Batch do
       expect(summary[:batch]).to include(error: 2, aborted: 1)
     end
 
+    it "doesn't count workflow errors towards --max-failures, so a re-run still reports every item" do
+      seen = []
+      summary = described_class.new(context).run(druids) do |row, _ctx|
+        seen << row['druid']
+        raise SdrOps::WorkflowError, 'accessionWF:shelve: boom'
+      end
+      expect(seen.size).to eq 4
+      expect(summary[:batch]).to include(error: 4)
+      expect(summary[:batch]).not_to have_key(:aborted)
+    end
+
+    it 'tallies stages and warns about items that reported none' do
+      summary = described_class.new(context).run(druids.first(3)) do |row, sdr|
+        next if row['druid'] == 'druid:bp688xp0355'
+
+        sdr.stage(row['druid'], row['druid'] == 'druid:bc641kr2427' ? 'done' : 'waiting', for: ['accessionWF'], note: nil)
+      end
+      expect(summary[:stages]).to eq('done' => 1, 'waiting' => 1)
+      expect(emitted).to include({ 'druid' => 'druid:bb330wn5590', 'stage' => 'waiting', 'for' => ['accessionWF'] })
+      expect(@err.string).to include('stages: done 1, waiting 1')
+      expect(@err.string).to include('1 item(s) reported no stage (druid:bp688xp0355)')
+    end
+
+    it 'leaves stages out when the script reports none' do
+      summary = described_class.new(context).run(druids.first(1)) { nil }
+      expect(summary).not_to have_key(:stages)
+      expect(@err.string).not_to include('reported no stage')
+    end
+
     context 'with a limit' do
       let(:limit) { 1 }
 
