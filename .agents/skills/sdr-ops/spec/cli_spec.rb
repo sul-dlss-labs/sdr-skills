@@ -89,6 +89,16 @@ RSpec.describe SdrOps::CLI do
     expect(rows.first).to eq('seen' => druid, 'execute' => false)
   end
 
+  it 'exits 1 from a script when items error, including workflow errors, but not when they are skipped' do
+    list = File.join(@tmpdir, 'druids.txt')
+    File.write(list, "#{druid}\n")
+    { 'SdrOps::Skip' => 0, 'SdrOps::WorkflowError' => 1, 'RuntimeError' => 1 }.each do |error, code|
+      script = File.join(@tmpdir, 'script.rb')
+      File.write(script, "SdrOps.batch(ARGV.fetch(0)) { raise #{error}, 'boom' }\n")
+      expect(cli('--env', 'stage', 'run', script, list)).to eq(code), error
+    end
+  end
+
   it 'registers a test object as a dry run by default, then for real with --execute' do
     expect(cli('--env', 'stage', 'register', '--title', 'Test', '--apo', 'rz685py5647', '--tag', 'Project : x')).to eq 0
     expect(rows.last).to include('action' => 'object.register', 'result' => 'planned')

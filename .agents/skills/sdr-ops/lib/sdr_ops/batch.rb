@@ -95,6 +95,7 @@ module SdrOps
       summary = { batch: { total: rows.size, **counts.transform_keys(&:to_sym) }, stages: stages.empty? ? nil : stages,
                   dry_run: @context.dry_run?, ledger: @context.ledger.path }.compact
       @context.output.emit(summary)
+      @context.batch_failed! if counts['error'].positive? || counts['aborted'].positive?
       if stages.any?
         @context.output.info("stages: #{stages.map { |name, count| "#{name} #{count}" }.join(', ')}")
         if unstaged.any?

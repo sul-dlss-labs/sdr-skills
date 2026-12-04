@@ -82,7 +82,7 @@ end
 - `SdrOps.batch(input)` handles the input: a CSV or text path, an array of druids, or an array of hashes.
   - It honours `--limit` and stops after `--max-failures` consecutive errors (not counting `SdrOps::WorkflowError`).
   - It records each item as `ok`, `skipped` (raise `SdrOps::Skip, 'why'` to skip one), `stopped` (open version exists), or `error`.
-  - It ends with a summary, including a tally of the stages reported.
+  - It ends with a summary, including a tally of the stages reported. If any item errored, `sdr-ops run` exits 1.
 - `sdr.stage(druid, name, **details)` reports an item's stage: it emits `{druid, stage, …}` (nil details dropped) and counts the stage for the summary. Call it once per item per pass.
 - `sdr.versions`: `open(druid, description:, keep_open: false) { |state| … }`, `close(druid, description: nil, accession: true, user_versions: nil, lane: nil)`, `discard(druid)`, `adopt(druid, opened_by:, description:)`, `rename(druid, description:)` (the run's open version).
 - `sdr.files`:

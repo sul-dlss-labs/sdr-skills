@@ -658,7 +658,7 @@ module SdrOps
       SdrOps.context = context
       ARGV.replace(@argv)
       load File.expand_path(script)
-      EXIT[:ok]
+      context.batch_failed? ? EXIT[:failed] : EXIT[:ok]
     end
 
     def push

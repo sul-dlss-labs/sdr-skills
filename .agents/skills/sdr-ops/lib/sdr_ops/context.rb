@@ -141,6 +141,10 @@ module SdrOps
 
     def stage_counts = (@stage_counts ||= Hash.new(0))
 
+    # Set by a batch in which items errored or that stopped early, so `sdr-ops run` exits 1.
+    def batch_failed! = (@batch_failed = true)
+    def batch_failed? = @batch_failed || false
+
     # Per-run scratch directory on the workspace host.
     def scratch_dir
       "/tmp/sdr-ops-#{as}-#{run_id.gsub(/[^A-Za-z0-9._-]/, '_')}"
