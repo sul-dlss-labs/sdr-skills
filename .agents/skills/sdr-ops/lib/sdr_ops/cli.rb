@@ -35,7 +35,8 @@ module SdrOps
       Find:      find [--source solr|workflows] [--workflow WF --step S --status S] [--error-match RE]
                       [--content-type T] [--collection DRUID] [--facet FIELD=VALUE] [--fields a,b] [--out FILE] [--argo-url]
       Versions:  version open DRUID... --description TEXT | version close DRUID... [--description TEXT]
-                 [--no-accession] [--user-versions MODE] [--lane L] | version discard DRUID...
+                 [--no-accession] [--user-versions MODE] [--lane L]
+                 version discard DRUID... [--allow-invalid-restore]   (refuses if the version it restores is invalid cocina)
                  version adopt DRUID... --opened-by WHO --description TEXT   (make someone else's open version this run's)
                  version rename DRUID... --description TEXT   (change the description of an open version this run opened or adopted)
       Workflows: workflow run WF DRUID... [--version N] [--lane L] | workflow set WF STEP STATUS DRUID... [--expect S]
@@ -341,7 +342,8 @@ module SdrOps
         end
         each_druid { |druid| context.versions.close(druid, **options) }
       when 'discard'
-        each_druid { |druid| context.versions.discard(druid) }
+        options = parse { |opts, o| opts.on('--allow-invalid-restore') { o[:allow_invalid_restore] = true } }
+        each_druid { |druid| context.versions.discard(druid, **options) }
       when 'adopt'
         options = parse do |opts, o|
           opts.on('--opened-by WHO') { o[:opened_by] = it }

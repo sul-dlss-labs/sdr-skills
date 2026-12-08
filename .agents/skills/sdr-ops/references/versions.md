@@ -12,8 +12,13 @@
 - **Discard** (`version discard`) requires the head version to be open, not version 1, and the last closed version to have cocina.
   - The open version's cocina is destroyed.
   - DSA's cleanup then removes only `accessionWF`, `assemblyWF`, and `versioningWF` steps for that version, plus the workspace and export directories. Other workflows' steps, e.g. gisDerivativeWF, are left behind; the dry run lists them.
-  - Discarding is the closest thing to "roll back an open version". Confirm each one with the user.
-- **Cocina updates require an open version** (DSA returns a 500 otherwise).
+  - DSA makes the last closed version's cocina the head again without validating it. If it no longer validates against the current cocina-models, every read of the object then fails with a 500 "Invalid cocina", so not even a new version can be opened to fix it.
+    - This happens when the last closed version predates a remediation that fixed only head versions. E.g. the July 2026 GIS mapping fix (dor-services-app#6010, cocina-models#1123) fixed the open version of objects that had one, and left the closed version before it with language source code `ISO639-2` (bc641kr2427, 2026-12-08).
+  - **The restore check**: `version discard` fetches the version it would restore (`GET /v1/objects/:id/versions/:version`, which hands back invalid cocina instead of failing) and builds it with `Cocina::Models.build(hash, validate: true)`.
+    - The dry run's `details` show `restores_valid_cocina`: `true`, `false`, or `null` if the version couldn't be loaded. Unless it's `true`, `restore_validation_error` gives the reason.
+    - With `--execute`, an item whose restored version is invalid or couldn't be checked is `skipped`, with a message naming the error, and nothing is discarded.
+    - `--allow-invalid-restore` (`versions.discard(druid, allow_invalid_restore: true)` in scripts) discards anyway, and the ledger row records the flag. Pass it only when the user has decided to accept an unreadable object, e.g. because DSA-side remediation of that version will follow right away. Otherwise the alternatives are to fix the old version on the DSA side first, or to keep the open version and correct it.
+  - Discarding is the closest thing to "roll back an open version". Confirm each one with the user. require an open version** (DSA returns a 500 otherwise).
 
 ## How sdr-ops handles versions
 

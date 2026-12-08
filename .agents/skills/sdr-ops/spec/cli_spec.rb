@@ -60,6 +60,20 @@ RSpec.describe SdrOps::CLI do
     expect(cli('--env', 'stage', 'version', 'rename', druid)).to eq 2
   end
 
+  it 'skips a discard that would restore invalid cocina, unless --allow-invalid-restore' do
+    cli('--env', 'stage', '--execute', 'version', 'open', druid, '--description', 'Add CPG file')
+    hash = Cocina::Models.without_metadata(dsa.record(druid).history.fetch(1)).to_h
+    hash[:description][:language] = [{ code: 'eng', source: { code: 'ISO639-2' } }]
+    dsa.record(druid).history[1] = Cocina::Models.build(hash, validate: false)
+
+    expect(cli('--env', 'stage', '--execute', 'version', 'discard', druid)).to eq 0
+    expect(rows.find { it['result'] == 'skipped' }['message']).to include('ISO639-2', '--allow-invalid-restore')
+    expect(dsa.calls_for(:discard)).to be_empty
+
+    expect(cli('--env', 'stage', '--execute', 'version', 'discard', druid, '--allow-invalid-restore')).to eq 0
+    expect(dsa.calls_for(:discard).size).to eq 1
+  end
+
   it 'requires --open when the run has no version of its own' do
     cli('--env', 'stage', 'files', 'remove', druid, 'rail.fgb')
     expect(rows.find { it['result'] == 'skipped' }['message']).to include('pass --open')

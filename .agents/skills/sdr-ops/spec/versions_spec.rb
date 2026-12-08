@@ -241,5 +241,70 @@ RSpec.describe SdrOps::Versions do
       build_context(dsa:, execute: true).versions.discard(druid)
       expect(dsa.calls_for(:discard).size).to eq 1
     end
+
+    it 'reports that the version it would restore validates' do
+      context.versions.discard(druid)
+
+      expect(emitted.last['details']).to include('restores_valid_cocina' => true)
+      expect(emitted.last['details']).not_to have_key('restore_validation_error')
+    end
+
+    # Like bc641kr2427: a remediation fixed the open version 2, but not version 1, which discarding would restore.
+    context 'when the last closed version is no longer valid cocina' do
+      before do
+        hash = Cocina::Models.without_metadata(dsa.record(druid).history.fetch(1)).to_h
+        hash[:description][:language] = [{ code: 'eng', source: { code: 'ISO639-2' } }]
+        dsa.record(druid).history[1] = Cocina::Models.with_metadata(Cocina::Models.build(hash, validate: false), 'lock-1')
+      end
+
+      it 'reports it in the dry run, and still shows what would be lost' do
+        context.versions.discard(druid)
+
+        expect(emitted.last).to include('result' => 'planned')
+        expect(emitted.last['details']).to include('restores_valid_cocina' => false,
+                                                   'restore_validation_error' => /language source codes.*ISO639-2/)
+        expect(emitted.last['details']['would_lose']['sections_changed']).to include('access', 'description')
+      end
+
+      context 'when executing' do
+        let(:execute) { true }
+
+        it 'refuses to discard, naming the validation error' do
+          expect { context.versions.discard(druid) }
+            .to raise_error(SdrOps::Skip, /restores version 1.*invalid: .*ISO639-2.*--allow-invalid-restore/)
+          expect(dsa.calls_for(:discard)).to be_empty
+          expect(context.ledger.rows.map { it['action'] }).not_to include('version.discard')
+        end
+
+        it 'discards anyway with allow_invalid_restore, and records that in the ledger' do
+          context.versions.discard(druid, allow_invalid_restore: true)
+
+          expect(dsa.calls_for(:discard).size).to eq 1
+          expect(context.ledger.rows.last).to include('action' => 'version.discard', 'result' => 'ok',
+                                                      'args' => { 'allow_invalid_restore' => true })
+          expect(emitted.last['details']).to include('restores_valid_cocina' => false)
+        end
+      end
+    end
+
+    context "when the last closed version can't be loaded" do
+      let(:execute) { true }
+
+      before { dsa.record(druid).history.delete(1) }
+
+      it "refuses to discard, since it can't check the version" do
+        expect { context.versions.discard(druid) }
+          .to raise_error(SdrOps::Skip, /couldn't check that it's valid \(couldn't load version 1/)
+        expect(dsa.calls_for(:discard)).to be_empty
+      end
+
+      it 'reports an unknown result in the dry run' do
+        build_context(dsa:, execute: false).versions.discard(druid)
+
+        expect(emitted.last['details']).to include('restores_valid_cocina' => nil,
+                                                   'restore_validation_error' => /couldn't load version 1/,
+                                                   'would_lose' => { 'error' => /couldn't load version 1/ })
+      end
+    end
   end
 end

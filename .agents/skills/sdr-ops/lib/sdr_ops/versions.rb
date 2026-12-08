@@ -105,17 +105,28 @@ module SdrOps
                                      details: { opened_by: })
     end
 
-    def discard(druid)
+    # Discarding makes the last closed version's cocina the object's head again. If that cocina no longer validates
+    # (e.g. it predates a remediation that only fixed head versions), every read of the object then fails with DSA's
+    # "Invalid cocina" 500, and no new version can be opened to fix it. So the dry run reports whether the version
+    # it would restore validates, and executing refuses to restore one that doesn't unless allow_invalid_restore.
+    def discard(druid, allow_invalid_restore: false)
       state = @context.state(druid, refresh: true)
       before = state.summary
       raise Skip, "#{state.druid} has no open version" unless state.open?
       raise Skip, "#{state.druid} can't be discarded (DSA reports it isn't discardable)" unless state.discardable
 
       @context.ensure_mutations_allowed!
-      details = { opened_by: opener(state), would_lose: lost_changes(state), left_behind: workflows_left_behind(state) }
-      @context.client.object(state.druid).version.discard if @context.execute?
+      restored = last_closed_version(state)
+      details = { opened_by: opener(state), restores_valid_cocina: restored[:valid] }
+      details[:restore_validation_error] = restored[:error] if restored[:error]
+      details.merge!(would_lose: lost_changes(state, restored), left_behind: workflows_left_behind(state))
+      if @context.execute?
+        refuse_invalid_restore!(state, restored) unless allow_invalid_restore
+        @context.client.object(state.druid).version.discard
+      end
       @context.forget(state.druid)
-      report(state, 'version.discard', before:, after: { version: state.version - 1, open: false }, details:)
+      report(state, 'version.discard', before:, after: { version: state.version - 1, open: false },
+                                       args: allow_invalid_restore ? { allow_invalid_restore: } : {}, details:)
     end
 
     # Content changes are only allowed in a version this run opened.
@@ -152,12 +163,58 @@ module SdrOps
                       after: after || state.summary, details:)
     end
 
-    # What discarding would throw away: the open version's cocina compared with the last closed version's.
-    def lost_changes(state)
-      previous = @context.client.object(state.druid).version.find(state.version - 1)
-      Diff.summary(previous, state.cocina)
+    # The last closed version, which discarding restores, and whether its cocina validates against the bundled
+    # cocina-models (DSA's; see the drift check). DSA answers 409 for a version whose cocina doesn't validate, which
+    # the client returns as an InvalidCocina (a Hash-like stand-in carrying DSA's message) rather than raising.
+    # @return [Hash] cocina: for the diff (absent if it can't be built at all), valid: true, false, or nil (couldn't
+    #   load it), error: why not
+    def last_closed_version(state)
+      version = state.version - 1
+      found = @context.client.object(state.druid).version.find(version)
+      if found.is_a?(Dor::Services::Client::InvalidCocina)
+        hash = JSON.parse(JSON.generate(found.to_h.except(:error_message, :lock, :created, :modified)))
+        { cocina: lenient_build(hash), valid: false, error: validation_error(hash) || found.error_message }.compact
+      else
+        error = validation_error(Cocina::Models.without_metadata(found).to_h)
+        { cocina: found, valid: error.nil?, error: }.compact
+      end
     rescue Dor::Services::Client::Error => e
-      { error: "couldn't load version #{state.version - 1}: #{e.message}" }
+      { valid: nil, error: "couldn't load version #{version}: #{e.message}" }
+    end
+
+    # @return [String, nil] why the hash isn't valid cocina
+    def validation_error(hash)
+      Cocina::Models.build(hash, validate: true)
+      nil
+    rescue Cocina::Models::ValidationError, Dry::Struct::Error => e
+      e.message
+    end
+
+    def lenient_build(hash)
+      Cocina::Models.build(hash, validate: false)
+    rescue Dry::Struct::Error
+      nil
+    end
+
+    def refuse_invalid_restore!(state, restored)
+      return if restored[:valid]
+
+      problem = if restored[:valid].nil?
+                  "sdr-ops couldn't check that it's valid (#{restored[:error]})"
+                else
+                  "its cocina is invalid: #{restored[:error]}"
+                end
+      raise Skip, "#{state.druid} not discarded: discarding restores version #{state.version - 1}, and #{problem}. " \
+                  'That would leave the object unreadable in DSA ("Invalid cocina"), with no way to open a new ' \
+                  'version. Fix that version first, or pass --allow-invalid-restore (allow_invalid_restore: true ' \
+                  'in scripts) if the user has decided to discard anyway.'
+    end
+
+    # What discarding would throw away: the open version's cocina compared with the last closed version's.
+    def lost_changes(state, restored)
+      return Diff.summary(restored[:cocina], state.cocina) if restored[:cocina]
+
+      { error: restored[:valid].nil? ? restored[:error] : "couldn't build version #{state.version - 1}" }
     end
 
     def workflows_left_behind(state)

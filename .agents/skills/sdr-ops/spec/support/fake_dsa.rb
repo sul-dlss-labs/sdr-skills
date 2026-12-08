@@ -169,8 +169,16 @@ class FakeDsa
       rec.open = false
     end
 
+    # Like DSA (409 for a version whose cocina doesn't validate) and the client (which then returns an InvalidCocina)
     def find(version)
-      rec.history.fetch(version.to_i)
+      cocina = rec.history.fetch(version.to_i) do
+        raise Dor::Services::Client::NotFoundResponse, "Couldn't find version #{version} of #{@druid}"
+      end
+      Cocina::Models.build(Cocina::Models.without_metadata(cocina).to_h, validate: true)
+      cocina
+    rescue Cocina::Models::ValidationError => e
+      Dor::Services::Client::InvalidCocina.new(JSON.parse(Cocina::Models.without_metadata(cocina).to_json)
+                                                 .merge('error_message' => e.message))
     end
 
     private
