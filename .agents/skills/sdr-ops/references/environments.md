@@ -25,7 +25,8 @@ All hosts are `*.stanford.edu`. Stage and QA share one `/dor` NFS export; prod h
   - file bytes into and out of `/dor/workspace/<druid tree>/content/` (`files add/replace`, `files fetch --source workspace`, `pull workspace:…`);
   - the per-run scratch directory `/tmp/sdr-ops-<sunet>-<run>/` (`push`, `pull`, `exec`).
 - **Preserved files** (`files fetch`, default source) also go through the workspace host:
-  - `remote/fetch_preserved.rb` runs with the robot app's bundle and its configured preservation client, then the file is copied back.
+  - `remote/fetch_preserved.rb` runs with the robot app's bundle and its configured preservation client. It stages files in the run's scratch directory, which are then copied back and removed.
+  - `/tmp` is a 2 GB volume on `common-accessioning-*` (63 GB on the kurma hosts), so a fetch stages at most `TMP_STAGING_LIMITS` at a time: 1.5 GB for `--host accession`, 30 GB for `--host gis`. Bigger files come from stacks or are refused (see [files.md](files.md)).
   - This is needed because prod preservation catalog only accepts API calls from SDR servers.
 
 ## Access the user needs

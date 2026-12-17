@@ -446,12 +446,26 @@ module SdrOps
       path = local_path(to, file.filename)
       item = { filename: file.filename, size: file.size, md5: md5_of(file), local_path: range ? range.local_path(path) : path }
       item.merge!(range: range.to_s, range_bytes: range.length_for(file.size)) if range
-      source == 'stacks' ? item.merge(stacks_token: file.access.download != 'world') : item
+      item[:via] = preservation_via(file) if source == 'preservation'
+      item[:stacks_token] = file.access.download != 'world' if (item[:via] || source) == 'stacks'
+      item
     end
 
-    def fetch_from_preservation(druid, _files, plan, version, _range)
+    # A preserved file too big to stage in the workspace host's /tmp comes from stacks instead, if stacks has it.
+    def preservation_via(file)
+      return 'preservation' if Downloads.stageable?(file.size, @context.host)
+      return 'stacks' if stacks_downloadable?(file)
+
+      raise Skip, "#{file.filename}: " + Downloads.unstageable_reason(file.size, @context.host,
+                                                                      shelve: file.administrative.shelve,
+                                                                      download: file.access.download)
+    end
+
+    def fetch_from_preservation(druid, files, plan, version, range)
+      stacks, preserved = plan.partition { it[:via] == 'stacks' }
+      fetch_from_stacks(druid, files, stacks, version, range) if stacks.any?
       Downloads.from_preservation(transport, profile: @context.host, scratch_dir: @context.scratch_dir, druid:,
-                                             items: plan, version:)
+                                             items: preserved, version:)
     end
 
     def fetch_from_workspace(druid, _files, plan, _version, _range)

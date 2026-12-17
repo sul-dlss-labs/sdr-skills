@@ -57,9 +57,10 @@ class FakeTransport
 
   def remote_md5(_profile, path) = @remote_md5s[path]
 
+  # script_results can be a Proc, called with the script's env, for results that differ per call.
   def app_ruby(profile, script, env: {})
     @scripts << { profile:, script: File.basename(script), env: }
-    @script_results
+    @script_results.respond_to?(:call) ? @script_results.call(env) : @script_results
   end
 
   def dsa_runner(script, env: {})

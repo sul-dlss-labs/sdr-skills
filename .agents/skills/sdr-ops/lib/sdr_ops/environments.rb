@@ -58,6 +58,9 @@ module SdrOps
     'accession' => '/opt/app/lyberadmin/common-accessioning/current',
     'gis' => '/opt/app/lyberadmin/gis-robot-suite/current'
   }.freeze
+  # The most a preservation fetch stages at once in a workspace host's /tmp (remote/fetch_preserved.rb). /tmp is a
+  # 2 GB volume on common-accessioning and 63 GB on kurma; the limits leave room for everything else there.
+  TMP_STAGING_LIMITS = { 'accession' => 1_500_000_000, 'gis' => 30_000_000_000 }.freeze
   WORKSPACE_ROOT = '/dor/workspace'
   EXPORT_ROOT = '/dor/export'
   READABLE_ROOTS = [WORKSPACE_ROOT, EXPORT_ROOT].freeze

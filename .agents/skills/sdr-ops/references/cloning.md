@@ -18,7 +18,8 @@ sdr-ops --env stage --run DIR clone DRUID --apo rz685py5647 [--from prod] [--sou
 - **Bytes:** every file is downloaded from the source and checked against its size, md5, and sha1, then staged in the target workspace.
   - World-downloadable shelved files come from the source's **stacks**.
   - Other preserved files come from the source's **preservation**, through a workspace host (`--host`) with the robot app's preservation client. That needs ssh to the source environment's workspace host, but no source DSA token.
-  - Files that are neither (unpreserved, not world-downloadable) can't be fetched. The clone stops unless `--skip-unavailable` leaves them out.
+  - A preserved file too big to stage in that host's `/tmp` (1.5 GB with `--host accession`, 30 GB with `--host gis`) comes from the source's stacks if it's Stanford-only there, which needs `sdr-ops --env <source> login --stacks`.
+  - Other files can't be fetched: unpreserved files that aren't world-downloadable, and files too big to stage that stacks doesn't have. The clone stops unless `--skip-unavailable` leaves them out.
 
 Version 1 is then closed, which runs accessionWF only: no assembly or GIS robots touch the clone. `--keep-open` leaves version 1 open, so more changes can go in with the same `--run` before accessioning.
 

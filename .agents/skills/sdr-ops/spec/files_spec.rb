@@ -222,6 +222,64 @@ RSpec.describe SdrOps::Files do
       expect(emitted.last['details']['files'].map { it['filename'] }).to eq %w[rail.shp rail.dbf rail.prj]
     end
 
+    context 'when preserved files are too big to stage in the host /tmp all at once' do
+      let(:removed_before_each_run) { [] }
+
+      before do
+        stub_const('SdrOps::TMP_STAGING_LIMITS', { 'accession' => 16, 'gis' => 100 })
+        transport.script_results = lambda do |env|
+          removed_before_each_run << transport.removed.dup
+          request = JSON.parse(env['SDR_OPS_FETCH'])
+          request['files'].map do |file|
+            path = "#{request['dest']}/#{file['filepath']}"
+            transport.downloads[path] = file['filepath']
+            { 'filepath' => file['filepath'], 'path' => path }
+          end
+        end
+      end
+
+      it 'fetches them in batches that fit, removing each batch before fetching the next' do
+        context.files.fetch(druid, to: File.join(@tmpdir, 'dl'))
+
+        batches = transport.scripts.map { JSON.parse(it[:env]['SDR_OPS_FETCH']) }
+        expect(batches.map { |batch| batch['files'].map { it['filepath'] } }).to eq [%w[rail.shp rail.dbf], ['rail.prj']]
+        expect(removed_before_each_run).to eq [[], [batches.first['dest']]]
+        expect(transport.removed).to eq(batches.map { it['dest'] })
+        expect(Dir.children(File.join(@tmpdir, 'dl'))).to match_array %w[rail.shp rail.dbf rail.prj]
+      end
+    end
+
+    context 'when a preserved file is too big to stage in the host /tmp' do
+      let(:stacks_token) { 'header.payload.signature' }
+      let(:context) { build_context(dsa:, transport:, execute: true, credentials: FakeCredentials.new(stacks_token:)) }
+
+      before { stub_const('SdrOps::TMP_STAGING_LIMITS', { 'accession' => 7, 'gis' => 100 }) }
+
+      it 'fetches it from stacks instead, when stacks has it' do
+        stacks = stub_request(:get, 'https://stacks-stage.stanford.edu/file/bc641kr2427/rail.dbf')
+                 .with(headers: { 'Authorization' => "Bearer #{stacks_token}" }).to_return(body: 'rail.dbf')
+        context.files.fetch(druid, ['rail.dbf'], to: File.join(@tmpdir, 'dl'))
+
+        expect(stacks).to have_been_made
+        expect(transport.scripts).to be_empty
+        expect(emitted.last['details']['files'].first).to include('via' => 'stacks', 'stacks_token' => true,
+                                                                  'verified' => true)
+      end
+
+      context "when stacks doesn't have it" do
+        let(:dsa) do
+          files = shapefile_hashes.map { it.merge(administrative: it[:administrative].merge(shelve: false)) }
+          FakeDsa.new.add(build_dro(files:))
+        end
+
+        it 'skips the object before fetching anything, and says which --host has room' do
+          expect { build_context(dsa:, transport:).files.fetch(druid, ['rail.dbf']) }
+            .to raise_error(SdrOps::Skip, /rail.dbf: .*too big .*--host accession.*shelve: false.*--host gis has room/)
+          expect(transport.scripts).to be_empty
+        end
+      end
+    end
+
     context 'when stacks returns 404 for a world-downloadable file' do
       let(:dsa) do
         files = shapefile_hashes.map { it.merge(access: { view: 'world', download: 'world' }) }

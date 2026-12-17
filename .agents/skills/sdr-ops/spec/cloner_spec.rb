@@ -112,6 +112,30 @@ RSpec.describe SdrOps::Cloner do
     end
   end
 
+  context 'when a preserved file is too big to stage in the source workspace host /tmp' do
+    before { stub_const('SdrOps::TMP_STAGING_LIMITS', { 'accession' => 7, 'gis' => 100 }) }
+
+    it "downloads it from the source's stacks with its stacks token when it's Stanford-only there" do
+      context = build_context(dsa:, transport:, execute: true, transports: { 'prod' => prod_transport },
+                              credentials_by_env: { 'prod' => FakeCredentials.new(stacks_token: 'prod.stacks.token') })
+      dbf = stub_request(:get, 'https://stacks.stanford.edu/file/bb330wn5590/rail.dbf')
+            .with(headers: { 'Authorization' => 'Bearer prod.stacks.token' }).to_return(body: 'rail.dbf')
+      context.cloner.clone_from(source_druid, apo:)
+
+      expect(dbf).to have_been_made
+      expect(prod_transport.scripts).to be_empty
+    end
+
+    context 'when stacks does not have it' do
+      let(:extra_files) { [file_hash('rail.zip', mimetype: 'application/zip', shelve: false)] }
+
+      it 'stops, saying why and which --host has room' do
+        expect { clone }.to raise_error(SdrOps::Skip, /can't fetch rail.zip \(.*too big .*--host gis has room for it\)/)
+        expect(dsa.calls_for(:register)).to be_empty
+      end
+    end
+  end
+
   it 'only creates clones in stage or qa, from a different environment' do
     prod = build_context(dsa:, env: 'prod')
     expect { prod.cloner.clone_from(source_druid, apo:) }.to raise_error(SdrOps::UsageError, /not prod/)

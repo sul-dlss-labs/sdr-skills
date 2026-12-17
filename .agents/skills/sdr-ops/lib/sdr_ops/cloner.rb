@@ -25,8 +25,8 @@ module SdrOps
 
       items, unavailable = plan_files(druid, cocina)
       if unavailable.any? && !skip_unavailable
-        raise Skip, "#{druid}: can't fetch #{unavailable.join(', ')} (not preserved, and not world-downloadable from " \
-                    'stacks); pass --skip-unavailable to leave them out'
+        raise Skip, "#{druid}: can't fetch #{unavailable.map { |name, why| "#{name} (#{why})" }.join('; ')}; " \
+                    'pass --skip-unavailable to leave them out'
       end
 
       summary = summary(from, source, druid, cocina, items, unavailable)
@@ -71,22 +71,35 @@ module SdrOps
         raise(Skip, "#{druid} not found in #{environment.name}")
     end
 
-    # Each file comes from stacks if it's world-downloadable, otherwise from preservation.
+    # @return [Array(Array<Hash>, Hash)] the items to download, and { filename => why } for files it can't fetch
     def plan_files(druid, cocina)
-      unavailable = []
+      unavailable = {}
       items = cocina['structural']['contains'].flat_map { it['structural']['contains'] }.filter_map do |file|
-        via = if file.dig('administrative', 'shelve') && file.dig('access', 'download') == 'world' then 'stacks'
-              elsif file.dig('administrative', 'sdrPreserve') then 'preservation'
-              end
+        via, why = file_source(file)
         unless via
-          unavailable << file['filename']
+          unavailable[file['filename']] = why
           next
         end
 
         { filename: file['filename'], size: file['size'], md5: digest(file, 'md5'), sha1: digest(file, 'sha1'), via:,
+          stacks_token: via == 'stacks' && file.dig('access', 'download') != 'world',
           local_path: File.join(@context.run_dir, 'downloads', Druid.bare(druid), file['filename']) }
       end
       [items, unavailable]
+    end
+
+    # Each file comes from stacks if it's world-downloadable, otherwise from preservation. A preserved file too big
+    # to stage in the workspace host's /tmp comes from stacks if it's Stanford-only there (needs `login --stacks`).
+    # @return [Array(String, String)] 'stacks' or 'preservation', or nil and why not
+    def file_source(file)
+      shelve = file.dig('administrative', 'shelve')
+      download = file.dig('access', 'download')
+      return ['stacks'] if shelve && download == 'world'
+      return [nil, 'not preserved, and not world-downloadable from stacks'] unless file.dig('administrative', 'sdrPreserve')
+      return ['preservation'] if Downloads.stageable?(file['size'], @context.host)
+      return ['stacks'] if shelve && download == 'stanford'
+
+      [nil, Downloads.unstageable_reason(file['size'], @context.host, shelve:, download:)]
     end
 
     def summary(from, source, druid, cocina, items, unavailable) # rubocop:disable Metrics/ParameterLists
@@ -94,7 +107,7 @@ module SdrOps
         layout: cocina['structural']['contains'].map do |fs|
           { label: fs['label'], type: fs['type'].split('/').last, files: fs['structural']['contains'].map { it['filename'] } }
         end,
-        files: items.map { it.slice(:filename, :size, :via) }, skipped_files: unavailable,
+        files: items.map { it.slice(:filename, :size, :via) }, skipped_files: unavailable.keys,
         total_bytes: items.sum { it[:size].to_i } }
     end
 
@@ -108,7 +121,10 @@ module SdrOps
     def download(source_env, druid, cocina, items, source:)
       pending = items.reject { Downloads.present?(it) }
       stacks, preserved = pending.partition { it[:via] == 'stacks' }
-      Downloads.from_stacks(source_env, druid, stacks) if stacks.any?
+      if stacks.any?
+        token = @context.credentials_for(source_env).stacks_token! if stacks.any? { it[:stacks_token] }
+        Downloads.from_stacks(source_env, druid, stacks, token:)
+      end
       return if preserved.empty?
 
       # The published (public) version is preserved; for a DSA head version, take the latest preserved copy.

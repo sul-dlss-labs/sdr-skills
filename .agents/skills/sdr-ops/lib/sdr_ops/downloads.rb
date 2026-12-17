@@ -56,8 +56,16 @@ module SdrOps
     end
 
     # Through a workspace host's robot app, which can reach preservation (prod preservation only accepts API
-    # calls from SDR servers). See remote/fetch_preserved.rb.
+    # calls from SDR servers). See remote/fetch_preserved.rb. Files are staged in the host's /tmp, so they're fetched
+    # in batches that fit its TMP_STAGING_LIMITS entry, each copied back and removed before the next. Callers send
+    # files bigger than that to stacks or refuse them (see .stageable?).
     def from_preservation(transport, profile:, scratch_dir:, druid:, items:, version: nil)
+      staging_batches(items, TMP_STAGING_LIMITS.fetch(profile)).each do |batch|
+        fetch_preserved(transport, profile:, scratch_dir:, druid:, items: batch, version:)
+      end
+    end
+
+    def fetch_preserved(transport, profile:, scratch_dir:, druid:, items:, version:)
       remote_root = "#{scratch_dir}/fetch-#{SecureRandom.hex(4)}"
       request = { druid:, version:, dest: remote_root, files: items.map { { filepath: it[:filename], md5: it[:md5] } } }
       records = transport.app_ruby(profile, File.join(REMOTE_DIR, 'fetch_preserved.rb'),
@@ -70,6 +78,28 @@ module SdrOps
     ensure
       transport.remove_remote(profile, remote_root)
     end
+
+    # Consecutive groups of items whose sizes add up to no more than the limit.
+    def staging_batches(items, limit)
+      items.each_with_object([]) do |item, batches|
+        batches << [] if batches.empty? || batches.last.sum { it[:size] } + item[:size] > limit
+        batches.last << item
+      end
+    end
+
+    # @return [Boolean] whether a preservation fetch through this host can stage a file this big in its /tmp
+    def stageable?(size, profile) = size <= TMP_STAGING_LIMITS.fetch(profile)
+
+    # Why a preserved file that isn't stageable? can't be fetched, given that stacks doesn't have it either.
+    def unstageable_reason(size, profile, shelve:, download:)
+      roomier = TMP_STAGING_LIMITS.select { |other, limit| other != profile && size <= limit }.keys
+      reason = "#{gigabytes(size)} is too big for a preservation fetch through --host #{profile}, which stages files " \
+               "in that host's /tmp (limit #{gigabytes(TMP_STAGING_LIMITS.fetch(profile))}), and it isn't downloadable " \
+               "from stacks (shelve: #{shelve}, download: #{download})"
+      roomier.any? ? "#{reason}; --host #{roomier.join(' or ')} has room for it" : reason
+    end
+
+    def gigabytes(bytes) = format('%.1f GB', bytes / 1e9)
 
     # @return [Boolean] whether a local file already matches the item (so it needn't be downloaded again)
     def present?(item)

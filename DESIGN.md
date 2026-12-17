@@ -82,7 +82,7 @@ Everything runs on the laptop except the following. These are done over ssh/scp 
 | `find` | same | same | `remote/find.rb` via `bin/rails runner`, wrapped in `ActiveRecord::Base.while_preventing_writes` so it cannot write |
 | Mint a stacks service token (`login --stacks`), optional | `sul-stacks-prod-a` / `sul-stacks-stage` / stage's | `stacks` | `remote/mint_stacks_token.rb` via `bin/rails runner` in `/opt/app/stacks/stacks/current` |
 | Stage file bytes into `/dor/workspace`, pull files from it, `exec` | `common-accessioning-{prod,stage,qa}-a` (default), or `kurma-robots-{prod,stage,qa}-01` with `--host gis` (adds GDAL, Python 3.12, `uv`) | `lyberadmin` | `scp` / `ssh` into the druid's workspace directory, or a per-run scratch directory `/tmp/sdr-ops-<user>-<run_id>/` |
-| Preservation file fetch | same as workspace transfers | `lyberadmin` | `remote/fetch_preserved.rb` run with the app's bundle (`bundle exec ruby`, `config/boot`), using the app's already-configured preservation client; writes to the run's scratch directory, then `scp` back |
+| Preservation file fetch | same as workspace transfers | `lyberadmin` | `remote/fetch_preserved.rb` run with the app's bundle (`bundle exec ruby`, `config/boot`), using the app's already-configured preservation client; writes to the run's scratch directory in batches that fit the host's `/tmp`, then `scp` back; bigger files come from stacks or are refused |
 
 DSA API calls go from the laptop to DSA's load balancers (`https://dor-services-{prod,stage,qa}-lb.stanford.edu`), so the laptop must be on the Stanford VPN.
 
